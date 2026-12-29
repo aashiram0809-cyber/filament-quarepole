@@ -87,6 +87,40 @@ window.addEventListener('keydown', (e) => {
     }
 });
 
+const scenery = (() => {
+    const grassBlades = Array.from({ length: 140 }, (_, i) => ({
+        x: (i + Math.random() * 0.8) / 140,
+        height: 0.04 + Math.random() * 0.09,
+        swayAmp: 0.004 + Math.random() * 0.008,
+        windPhase: Math.random() * Math.PI * 2,
+        windSpeed: 1.2 + Math.random() * 1.4,
+        hasSeedhead: Math.random() < 0.35,
+        seedheadRadius: 0.0025 + Math.random() * 0.002,
+        hueOffset: -8 + Math.random() * 16,
+    }));
+
+    const fireflies = Array.from({ length: 28 }, () => ({
+        x: Math.random(),
+        y: 0.35 + Math.random() * 0.58,
+        vx: (Math.random() - 0.5) * 0.015,
+        vy: (Math.random() - 0.5) * 0.01,
+        radius: 0.002 + Math.random() * 0.0025,
+        pulsePhase: Math.random() * Math.PI * 2,
+        pulseSpeed: 1.5 + Math.random() * 2.5,
+    }));
+
+    const clouds = Array.from({ length: 7 }, (_, i) => ({
+        x: i / 7 + Math.random() * 0.08,
+        y: 0.08 + Math.random() * 0.24,
+        width: 0.14 + Math.random() * 0.16,
+        height: 0.035 + Math.random() * 0.03,
+        speed: 0.004 + Math.random() * 0.006,
+        opacity: 0.25 + Math.random() * 0.3,
+    }));
+
+    return { grassBlades, fireflies, clouds };
+})();
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
