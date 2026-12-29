@@ -234,6 +234,9 @@ const gameState = {
     timerLeft: null,
     anodeShields: 0,
     ionsCollected: { total: 0, upper: 0, lower: 0 },
+    exactMatches: 0,
+    movesRefunded: 0,
+    shake: 0,
     quadrupoles: [],
     anodes: [],
     ions: [],
@@ -256,6 +259,9 @@ function loadLevel(idx) {
     gameState.timerLeft = level.timerSeconds;
     gameState.anodeShields = level.anodeShields;
     gameState.ionsCollected = { total: 0, upper: 0, lower: 0 };
+    gameState.exactMatches = 0;
+    gameState.movesRefunded = 0;
+    gameState.shake = 0;
     gameState.quadrupoles = level.quadrupoles.map((q) => ({
         ...q,
         phase: 1,
@@ -431,6 +437,9 @@ function update(dt) {
         const pos = samplePath(metrics, ion.dist, ion.lateralOffset);
         ion.x = pos.x;
         ion.y = pos.y;
+        if (!ion.trail) ion.trail = [];
+        ion.trail.push({ x: ion.x, y: ion.y });
+        if (ion.trail.length > 8) ion.trail.shift();
 
         // Check quadrupole interactions
         for (let qIdx = 0; qIdx < gameState.quadrupoles.length; qIdx++) {
@@ -446,6 +455,8 @@ function update(dt) {
 
                 if ((q.polarity || 1) === ion.polarity) {
                     gameState.movesLeft += 1;
+                    gameState.exactMatches += 1;
+                    gameState.movesRefunded += 1;
                     audio.exactMatchChime();
                     spawnParticles(q.x, q.y, '#4ade80', 12);
                     addFloatingText(q.x, q.y - 24, '+1 MOVE', '#4ade80');
@@ -464,6 +475,7 @@ function update(dt) {
             const d = Math.hypot(ion.x - anode.x, ion.y - anode.y);
             if (d < ion.radius + (anode.radius || 16)) {
                 audio.anodeOverheatHit();
+                gameState.shake = 10;
                 spawnParticles(ion.x, ion.y, '#ef4444', 18);
                 addFloatingText(ion.x, ion.y - 20, 'ANODE OVERHEAT!', '#ef4444');
                 gameState.ions.splice(i, 1);
@@ -772,6 +784,290 @@ function drawAnodes(anodes) {
     }
 }
 
+function drawQuadrupoles(quads) {
+    for (let i = 0; i < quads.length; i++) {
+        const q = quads[i];
+        const polarity = q.polarity || 1;
+        const isPos = polarity > 0;
+        const accent = isPos ? '#38bdf8' : '#f472b6';
+
+        ctx.save();
+
+        // Selection / hover ring
+        if (q.selected || q.hovered) {
+            ctx.strokeStyle = q.selected ? '#fde047' : 'rgba(255, 255, 255, 0.55)';
+            ctx.lineWidth = q.selected ? 3 : 2;
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, 34, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // 4 glowing tungsten poles
+        const poleOffsets = [
+            { dx: -16, dy: -16 },
+            { dx: 16, dy: -16 },
+            { dx: -16, dy: 16 },
+            { dx: 16, dy: 16 },
+        ];
+        for (const p of poleOffsets) {
+            ctx.fillStyle = accent;
+            ctx.shadowColor = accent;
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc(q.x + p.dx, q.y + p.dy, 6, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.shadowBlur = 0;
+
+        // Center polarity badge (+/-)
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = accent;
+        ctx.font = 'bold 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isPos ? '+' : '−', q.x, q.y + 1);
+
+        // Keybind or splitter direction label
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.fillStyle = '#e2e8f0';
+        const label = q.type === 'split' ? `${q.label || 'SPLIT'} [${i + 1}]` : `[${i + 1}]`;
+        ctx.fillText(label, q.x, q.y + 36);
+
+        if (q.type === 'split') {
+            ctx.fillStyle = '#fde047';
+            ctx.font = 'bold 10px system-ui, sans-serif';
+            ctx.fillText('▲+  ▼−', q.x, q.y - 34);
+        }
+
+        ctx.restore();
+    }
+}
+
+function drawIons() {
+    for (const ion of gameState.ions) {
+        if (ion.x === undefined || ion.y === undefined) continue;
+        const isPos = ion.polarity > 0;
+        const color = isPos ? '#38bdf8' : '#f472b6';
+
+        ctx.save();
+
+        // Glowing trail
+        if (ion.trail && ion.trail.length > 1) {
+            for (let i = 0; i < ion.trail.length - 1; i++) {
+                const pt = ion.trail[i];
+                const alpha = ((i + 1) / ion.trail.length) * 0.45;
+                ctx.fillStyle = color;
+                ctx.globalAlpha = alpha;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, ion.radius * ((i + 1) / ion.trail.length) * 0.85, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // Halo
+        ctx.globalAlpha = 1;
+        const halo = ctx.createRadialGradient(ion.x, ion.y, 2, ion.x, ion.y, ion.radius * 2.1);
+        halo.addColorStop(0, color);
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(ion.x, ion.y, ion.radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Core
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(ion.x, ion.y, ion.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // +/- phase symbol
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isPos ? '+' : '−', ion.x, ion.y + 1);
+
+        ctx.restore();
+    }
+}
+
+const hudButtons = {
+    restart: { x: 890, y: 14, w: 92, h: 32 },
+    mute: { x: 992, y: 14, w: 92, h: 32 },
+};
+
+function drawHUD() {
+    const lvl = currentLevel();
+    const w = VIRTUAL_WIDTH;
+
+    ctx.save();
+
+    // Top status bar
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.fillRect(0, 0, w, 60);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 60);
+    ctx.lineTo(w, 60);
+    ctx.stroke();
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    // Level name
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillText(`LVL ${lvl.id}: ${lvl.name}`, 20, 30);
+
+    // Moves Left
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.fillText(`MOVES: ${gameState.movesLeft}`, 250, 30);
+
+    // Focused count
+    const focusedText =
+        lvl.target.upper !== undefined
+            ? `FOCUSED: ${gameState.ionsCollected.upper}/${lvl.target.upper} ▲  ${gameState.ionsCollected.lower}/${lvl.target.lower} ▼`
+            : `FOCUSED: ${gameState.ionsCollected.total}/${lvl.target.total}`;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(focusedText, 380, 30);
+
+    // Anode Shield
+    ctx.fillStyle = '#fb923c';
+    ctx.fillText(`SHIELD: ${gameState.anodeShields}`, 620, 30);
+
+    // Level 2 Timer
+    if (gameState.timerLeft !== null) {
+        const secs = Math.ceil(gameState.timerLeft);
+        ctx.fillStyle = secs <= 15 ? '#ef4444' : '#e2e8f0';
+        ctx.fillText(`TIME: ${secs}s`, 750, 30);
+    }
+
+    // Restart & Mute buttons
+    const drawBtn = (rect, label, active = false) => {
+        ctx.fillStyle = active ? 'rgba(239, 68, 68, 0.25)' : 'rgba(51, 65, 85, 0.85)';
+        ctx.strokeStyle = active ? '#ef4444' : '#64748b';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 1);
+    };
+
+    drawBtn(hudButtons.restart, 'RESTART [R]');
+    drawBtn(hudButtons.mute, audio.isMuted() ? 'UNMUTE [M]' : 'MUTE [M]', audio.isMuted());
+
+    // Level 1 guided hint banner
+    if (lvl.id === 1 && gameState.status === 'playing') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(w / 2 - 290, 72, 580, 32, 8);
+        ctx.fill();
+
+        ctx.fillStyle = '#fde047';
+        ctx.font = '600 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+            'HINT: Click Quadrupole [1-4] to match Ion phase (+1 move) & avoid red anodes!',
+            w / 2,
+            89
+        );
+    }
+
+    // Bottom controls strip
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fillRect(0, VIRTUAL_HEIGHT - 34, w, 34);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+        '[1-6] Toggle Quadrupole   •   Click Pole to Flip Polarity   •   [R] Restart   •   [M] Mute',
+        w / 2,
+        VIRTUAL_HEIGHT - 16
+    );
+
+    ctx.restore();
+}
+
+const overlayButtons = {
+    primary: { x: VIRTUAL_WIDTH / 2 - 90, y: VIRTUAL_HEIGHT / 2 + 78, w: 180, h: 42 },
+};
+
+function drawOverlay() {
+    if (gameState.status === 'playing') return;
+
+    const isWin = gameState.status === 'won';
+    const hasNextLevel = gameState.levelIndex < LEVELS.length - 1;
+    const cx = VIRTUAL_WIDTH / 2;
+    const cy = VIRTUAL_HEIGHT / 2;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 14, 26, 0.72)';
+    ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+
+    // Card
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = isWin ? '#4ade80' : '#ef4444';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - 210, cy - 135, 420, 270, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Title
+    ctx.fillStyle = isWin ? '#4ade80' : '#ef4444';
+    ctx.font = 'bold 28px system-ui, sans-serif';
+    ctx.fillText(isWin ? 'LAB CALIBRATED!' : 'CONTAINMENT LOST', cx, cy - 88);
+
+    // Subtitle
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '14px system-ui, sans-serif';
+    ctx.fillText(
+        isWin ? `${currentLevel().name} Complete` : gameState.lossReason || 'Try again',
+        cx,
+        cy - 54
+    );
+
+    // Stats
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.fillText(`Exact Matches: ${gameState.exactMatches}`, cx, cy - 10);
+    ctx.fillText(`Moves Refunded: +${gameState.movesRefunded}`, cx, cy + 20);
+
+    // Button
+    const btn = overlayButtons.primary;
+    ctx.fillStyle = isWin ? '#16a34a' : '#dc2626';
+    ctx.beginPath();
+    ctx.roundRect(btn.x, btn.y, btn.w, btn.h, 8);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    const btnLabel = isWin && hasNextLevel ? 'NEXT LEVEL' : 'REPLAY';
+    ctx.fillText(btnLabel, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1);
+
+    ctx.restore();
+}
+
 let lastTimestamp = 0;
 
 function render(timestamp = 0) {
@@ -784,6 +1080,17 @@ function render(timestamp = 0) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
+
+    // Screen-shake support
+    ctx.save();
+    if (gameState.shake > 0.1) {
+        const sx = (Math.random() - 0.5) * gameState.shake * 2;
+        const sy = (Math.random() - 0.5) * gameState.shake * 2;
+        ctx.translate(sx, sy);
+        gameState.shake *= 0.86;
+    } else {
+        gameState.shake = 0;
+    }
 
     // Virtual 1100x660 playfield
     drawSunsetGrassland();
@@ -805,6 +1112,11 @@ function render(timestamp = 0) {
         drawCollector({ x: 1020, y: 310, target: lvl.target.total, label: 'COLLECTOR' }, gameState.ionsCollected.total);
     }
     drawAnodes(gameState.anodes);
+    drawQuadrupoles(gameState.quadrupoles);
+    drawIons();
+    drawHUD();
+    drawOverlay();
+    ctx.restore();
 
     // Update & draw particles
     for (let i = gameState.particles.length - 1; i >= 0; i--) {
