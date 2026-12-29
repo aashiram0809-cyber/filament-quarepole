@@ -695,6 +695,83 @@ function drawEmitter() {
     ctx.restore();
 }
 
+function drawCollector(c, count) {
+    const { x, y, target = 5, label } = c;
+    const progress = Math.min(1, count / Math.max(1, target));
+
+    ctx.save();
+    // Outer ring
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(x, y, 26, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Target progress arc
+    if (progress > 0) {
+        ctx.strokeStyle = progress >= 1 ? '#4ade80' : '#38bdf8';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+        ctx.stroke();
+    }
+
+    // Center count
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${count}/${target}`, x, y);
+
+    if (label) {
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(label, x, y + 38);
+    }
+    ctx.restore();
+}
+
+function drawAnodes(anodes) {
+    for (const anode of anodes) {
+        const pulse = 0.5 + 0.5 * Math.sin(simTime * 5 + (anode.x + anode.y) * 0.02);
+        const r = anode.radius || 16;
+
+        ctx.save();
+        // Outer overheating glass glow
+        const glow = ctx.createRadialGradient(anode.x, anode.y, r * 0.3, anode.x, anode.y, r * 1.6);
+        glow.addColorStop(0, `rgba(251, 146, 60, ${0.55 + pulse * 0.3})`);
+        glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(anode.x, anode.y, r * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Glassy body
+        ctx.fillStyle = 'rgba(127, 29, 29, 0.78)';
+        ctx.strokeStyle = `rgba(249, 115, 22, ${0.7 + pulse * 0.3})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(anode.x, anode.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clean glowing inner ring
+        ctx.strokeStyle = '#fdba74';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(anode.x, anode.y, r * 0.62, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Hot core
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(anode.x, anode.y, r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
 let lastTimestamp = 0;
 
 function render(timestamp = 0) {
@@ -719,6 +796,15 @@ function render(timestamp = 0) {
         drawVacuumTube(getLevelPathPoints('main'));
     }
     drawEmitter();
+
+    const lvl = currentLevel();
+    if (lvl.layout === 'split-line') {
+        drawCollector({ x: 1020, y: 200, target: lvl.target.upper, label: 'UPPER' }, gameState.ionsCollected.upper);
+        drawCollector({ x: 1020, y: 460, target: lvl.target.lower, label: 'LOWER' }, gameState.ionsCollected.lower);
+    } else {
+        drawCollector({ x: 1020, y: 310, target: lvl.target.total, label: 'COLLECTOR' }, gameState.ionsCollected.total);
+    }
+    drawAnodes(gameState.anodes);
 
     // Update & draw particles
     for (let i = gameState.particles.length - 1; i >= 0; i--) {
