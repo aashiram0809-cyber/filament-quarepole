@@ -121,6 +121,45 @@ const scenery = (() => {
     return { grassBlades, fireflies, clouds };
 })();
 
+const LEVELS = [
+    {
+        id: 1,
+        name: 'CALM MEADOW',
+        layout: 'single-winding-tube',
+        quadrupoleCount: 4,
+        quadrupoles: [
+            { id: 'Q1', type: 'standard', x: 240, y: 330 },
+            { id: 'Q2', type: 'standard', x: 440, y: 230 },
+            { id: 'Q3', type: 'standard', x: 660, y: 420 },
+            { id: 'Q4', type: 'standard', x: 860, y: 310 },
+        ],
+        anodeCount: 4,
+        anodeShields: 4,
+        moves: 10,
+        target: { total: 5 },
+        timerSeconds: null,
+    },
+    {
+        id: 2,
+        name: 'SPLIT-LINE',
+        layout: 'split-line',
+        quadrupoleCount: 6,
+        quadrupoles: [
+            { id: 'Q1', type: 'standard', x: 200, y: 330 },
+            { id: 'Q2', type: 'split', label: 'Q2 SPLIT', x: 380, y: 330 },
+            { id: 'Q3', type: 'standard', branch: 'upper', x: 580, y: 200 },
+            { id: 'Q4', type: 'standard', branch: 'lower', x: 580, y: 460 },
+            { id: 'Q5', type: 'standard', branch: 'upper', x: 820, y: 200 },
+            { id: 'Q6', type: 'standard', branch: 'lower', x: 820, y: 460 },
+        ],
+        anodeCount: 6,
+        anodeShields: 0,
+        moves: 12,
+        target: { upper: 3, lower: 3, total: 6 },
+        timerSeconds: 75,
+    },
+];
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
