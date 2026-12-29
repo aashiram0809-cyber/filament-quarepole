@@ -237,6 +237,7 @@ const gameState = {
     quadrupoles: [],
     anodes: [],
     ions: [],
+    nextIonPolarity: 1,
     particles: [],
     floatingTexts: [],
 };
@@ -296,6 +297,309 @@ function addFloatingText(x, y, text, color = '#ffffff') {
     });
 }
 
+function spawnIon(branch = 'main') {
+    if (gameState.status !== 'playing') return null;
+
+    const polarity = gameState.nextIonPolarity || 1;
+    gameState.nextIonPolarity = Math.random() < 0.5 ? 1 : -1;
+    const ion = {
+        dist: 0,
+        lateralOffset: 0,
+        speed: 140,
+        polarity,
+        branch,
+        radius: 10,
+        active: true,
+    };
+    gameState.ions.push(ion);
+    return ion;
+}
+
+function toggleQuadrupole(qIdx) {
+    if (gameState.status !== 'playing') return false;
+    const quad = gameState.quadrupoles[qIdx];
+    if (!quad || gameState.movesLeft <= 0) return false;
+
+    quad.polarity = (quad.polarity || 1) * -1;
+    quad.phase = quad.polarity > 0 ? 1 : -1;
+    gameState.movesLeft -= 1;
+
+    audio.quadrupoleToggle();
+    spawnParticles(quad.x, quad.y, quad.polarity > 0 ? '#38bdf8' : '#f472b6', 10);
+
+    if (gameState.movesLeft <= 0 && !checkWinCondition()) {
+        triggerLoss('Out of moves');
+    }
+    return true;
+}
+
+function checkWinCondition() {
+    if (gameState.status !== 'playing') return gameState.status === 'won';
+    const { target } = currentLevel();
+
+    const won =
+        target.upper !== undefined && target.lower !== undefined
+            ? gameState.ionsCollected.upper >= target.upper &&
+              gameState.ionsCollected.lower >= target.lower
+            : gameState.ionsCollected.total >= target.total;
+
+    if (won) {
+        gameState.status = 'won';
+        audio.winFanfare();
+    }
+    return won;
+}
+
+function getLevelPathPoints(branch = 'main') {
+    const level = currentLevel();
+    if (level.layout === 'single-winding-tube') {
+        return [
+            { x: 80, y: 330 },
+            { x: 240, y: 330 },
+            { x: 440, y: 230 },
+            { x: 660, y: 420 },
+            { x: 860, y: 310 },
+            { x: 1020, y: 310 },
+        ];
+    }
+    if (branch === 'upper') {
+        return [
+            { x: 380, y: 330 },
+            { x: 580, y: 200 },
+            { x: 820, y: 200 },
+            { x: 1020, y: 200 },
+        ];
+    }
+    if (branch === 'lower') {
+        return [
+            { x: 380, y: 330 },
+            { x: 580, y: 460 },
+            { x: 820, y: 460 },
+            { x: 1020, y: 460 },
+        ];
+    }
+    return [
+        { x: 80, y: 330 },
+        { x: 200, y: 330 },
+        { x: 380, y: 330 },
+    ];
+}
+
+let simTime = 0;
+let ionSpawnTimer = 0;
+
+function update(dt) {
+    simTime += dt;
+
+    // Update scenery
+    for (const cloud of scenery.clouds) {
+        cloud.x += cloud.speed * dt;
+        if (cloud.x > 1.2) cloud.x = -cloud.width;
+    }
+    for (const ff of scenery.fireflies) {
+        ff.x += ff.vx * dt;
+        ff.y += ff.vy * dt;
+        if (ff.x < 0 || ff.x > 1) ff.vx *= -1;
+        if (ff.y < 0.35 || ff.y > 0.95) ff.vy *= -1;
+    }
+
+    if (gameState.status !== 'playing') return;
+
+    // Countdown Level 2 timer
+    if (gameState.timerLeft !== null) {
+        gameState.timerLeft -= dt;
+        if (gameState.timerLeft <= 0) {
+            gameState.timerLeft = 0;
+            triggerLoss('Time expired');
+            return;
+        }
+    }
+
+    // Periodic ion spawning
+    ionSpawnTimer += dt;
+    if (ionSpawnTimer >= 2.2) {
+        ionSpawnTimer = 0;
+        spawnIon('main');
+    }
+
+    // Update ions
+    for (let i = gameState.ions.length - 1; i >= 0; i--) {
+        const ion = gameState.ions[i];
+        const metrics = buildPathMetrics(getLevelPathPoints(ion.branch));
+        ion.dist += ion.speed * dt;
+
+        const pos = samplePath(metrics, ion.dist, ion.lateralOffset);
+        ion.x = pos.x;
+        ion.y = pos.y;
+
+        // Check quadrupole interactions
+        for (let qIdx = 0; qIdx < gameState.quadrupoles.length; qIdx++) {
+            const q = gameState.quadrupoles[qIdx];
+            const d = Math.hypot(ion.x - q.x, ion.y - q.y);
+            if (d < 28 && !ion[`hitQ${qIdx}`]) {
+                ion[`hitQ${qIdx}`] = true;
+
+                if (q.type === 'split' && ion.branch === 'main') {
+                    ion.branch = ion.polarity > 0 ? 'upper' : 'lower';
+                    ion.dist = 0;
+                }
+
+                if ((q.polarity || 1) === ion.polarity) {
+                    gameState.movesLeft += 1;
+                    audio.exactMatchChime();
+                    spawnParticles(q.x, q.y, '#4ade80', 12);
+                    addFloatingText(q.x, q.y - 24, '+1 MOVE', '#4ade80');
+                } else {
+                    ion.lateralOffset += ion.polarity * 26;
+                    audio.deflectionMismatch();
+                    spawnParticles(q.x, q.y, '#fbbf24', 10);
+                    addFloatingText(q.x, q.y - 24, 'DEFLECTED!', '#fbbf24');
+                }
+            }
+        }
+
+        // Circle-to-circle anode overheat collision
+        let destroyed = false;
+        for (const anode of gameState.anodes) {
+            const d = Math.hypot(ion.x - anode.x, ion.y - anode.y);
+            if (d < ion.radius + (anode.radius || 16)) {
+                audio.anodeOverheatHit();
+                spawnParticles(ion.x, ion.y, '#ef4444', 18);
+                addFloatingText(ion.x, ion.y - 20, 'ANODE OVERHEAT!', '#ef4444');
+                gameState.ions.splice(i, 1);
+                destroyed = true;
+                if (gameState.anodeShields > 0) {
+                    gameState.anodeShields -= 1;
+                } else {
+                    triggerLoss('Anode Overheat!');
+                }
+                break;
+            }
+        }
+        if (destroyed) continue;
+
+        // Collector arrival
+        if (ion.dist >= metrics.totalLength) {
+            if (currentLevel().layout === 'split-line' && ion.branch === 'main') {
+                ion.branch = ion.polarity > 0 ? 'upper' : 'lower';
+                ion.dist = 0;
+                continue;
+            }
+            gameState.ionsCollected.total += 1;
+            if (ion.branch === 'upper') gameState.ionsCollected.upper += 1;
+            if (ion.branch === 'lower') gameState.ionsCollected.lower += 1;
+            audio.ionCollection();
+            spawnParticles(ion.x, ion.y, '#38bdf8', 14);
+            gameState.ions.splice(i, 1);
+            checkWinCondition();
+        }
+    }
+}
+
+function drawSunsetGrassland() {
+    const w = VIRTUAL_WIDTH;
+    const h = VIRTUAL_HEIGHT;
+
+    // Twilight-to-gold sky gradient
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+    skyGrad.addColorStop(0, '#1e1b4b');
+    skyGrad.addColorStop(0.45, '#7c2d12');
+    skyGrad.addColorStop(0.8, '#ea580c');
+    skyGrad.addColorStop(1, '#fbbf24');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Setting sun radial glow
+    const sunX = w * 0.72;
+    const sunY = h * 0.48;
+    const sunGrad = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 220);
+    sunGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+    sunGrad.addColorStop(0.35, 'rgba(251, 146, 60, 0.55)');
+    sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 220, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft clouds
+    for (const cloud of scenery.clouds) {
+        ctx.save();
+        ctx.globalAlpha = cloud.opacity;
+        ctx.fillStyle = '#fed7aa';
+        ctx.beginPath();
+        ctx.ellipse(
+            cloud.x * w,
+            cloud.y * h,
+            cloud.width * w * 0.5,
+            cloud.height * h * 0.5,
+            0,
+            0,
+            Math.PI * 2
+        );
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // Layered rolling hills
+    ctx.fillStyle = '#3b2f2f';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.68);
+    ctx.quadraticCurveTo(w * 0.25, h * 0.56, w * 0.55, h * 0.66);
+    ctx.quadraticCurveTo(w * 0.8, h * 0.74, w, h * 0.62);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Meadow slope
+    const meadowGrad = ctx.createLinearGradient(0, h * 0.66, 0, h);
+    meadowGrad.addColorStop(0, '#365314');
+    meadowGrad.addColorStop(1, '#1a2e05');
+    ctx.fillStyle = meadowGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.74);
+    ctx.quadraticCurveTo(w * 0.4, h * 0.68, w, h * 0.75);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Swaying grass blades
+    for (const blade of scenery.grassBlades) {
+        const bx = blade.x * w;
+        const by = h * (0.76 + (blade.x % 0.2) * 0.9);
+        const sway = Math.sin(simTime * blade.windSpeed + blade.windPhase) * blade.swayAmp * w;
+        const tipX = bx + sway;
+        const tipY = by - blade.height * h;
+
+        ctx.strokeStyle = `hsl(${95 + blade.hueOffset}, 48%, 28%)`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(bx + sway * 0.4, (by + tipY) * 0.5, tipX, tipY);
+        ctx.stroke();
+
+        if (blade.hasSeedhead) {
+            ctx.fillStyle = '#fde047';
+            ctx.beginPath();
+            ctx.arc(tipX, tipY, blade.seedheadRadius * w, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // Fireflies
+    for (const ff of scenery.fireflies) {
+        const alpha = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(simTime * ff.pulseSpeed + ff.pulsePhase));
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(ff.x * w, ff.y * h, ff.radius * w, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
@@ -324,17 +628,97 @@ function resizeCanvas() {
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, offsetX * dpr, offsetY * dpr);
 }
 
-function render() {
+function drawVacuumTube(points) {
+    if (!points || points.length < 2) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer glass wall
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 44;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.stroke();
+
+    // Inner vacuum core
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 34;
+    ctx.stroke();
+
+    // Glassy highlight
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    // Center guide dashes
+    ctx.setLineDash([10, 10]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+}
+
+function drawEmitter() {
+    const x = 68;
+    const y = 330;
+    const polarity = gameState.nextIonPolarity || 1;
+
+    ctx.save();
+    // Brass housing
+    const brassGrad = ctx.createLinearGradient(x - 24, y - 28, x + 24, y + 28);
+    brassGrad.addColorStop(0, '#fde047');
+    brassGrad.addColorStop(0.5, '#ca8a04');
+    brassGrad.addColorStop(1, '#713f12');
+    ctx.fillStyle = brassGrad;
+    ctx.strokeStyle = '#422006';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x - 24, y - 26, 48, 52, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Next-ion polarity preview
+    ctx.fillStyle = polarity > 0 ? '#38bdf8' : '#f472b6';
+    ctx.beginPath();
+    ctx.arc(x, y, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(polarity > 0 ? '+' : '−', x, y + 1);
+    ctx.restore();
+}
+
+let lastTimestamp = 0;
+
+function render(timestamp = 0) {
+    const dt = lastTimestamp ? Math.min(0.05, (timestamp - lastTimestamp) / 1000) : 1 / 60;
+    lastTimestamp = timestamp;
+
+    update(dt);
+
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
 
     // Virtual 1100x660 playfield
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+    drawSunsetGrassland();
 
-    const dt = 1 / 60;
+    if (currentLevel().layout === 'split-line') {
+        drawVacuumTube(getLevelPathPoints('main'));
+        drawVacuumTube(getLevelPathPoints('upper'));
+        drawVacuumTube(getLevelPathPoints('lower'));
+    } else {
+        drawVacuumTube(getLevelPathPoints('main'));
+    }
+    drawEmitter();
 
     // Update & draw particles
     for (let i = gameState.particles.length - 1; i >= 0; i--) {
