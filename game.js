@@ -227,6 +227,75 @@ function samplePath(metrics, distance, lateralOffset = 0) {
     };
 }
 
+const gameState = {
+    levelIndex: 0,
+    status: 'playing', // 'playing' | 'won' | 'lost'
+    movesLeft: 0,
+    timerLeft: null,
+    anodeShields: 0,
+    ionsCollected: { total: 0, upper: 0, lower: 0 },
+    quadrupoles: [],
+    anodes: [],
+    ions: [],
+    particles: [],
+    floatingTexts: [],
+};
+
+function currentLevel() {
+    return LEVELS[gameState.levelIndex] || LEVELS[0];
+}
+
+function loadLevel(idx) {
+    const safeIdx = Math.max(0, Math.min(LEVELS.length - 1, idx));
+    const level = LEVELS[safeIdx];
+
+    gameState.levelIndex = safeIdx;
+    gameState.status = 'playing';
+    gameState.movesLeft = level.moves;
+    gameState.timerLeft = level.timerSeconds;
+    gameState.anodeShields = level.anodeShields;
+    gameState.ionsCollected = { total: 0, upper: 0, lower: 0 };
+    gameState.quadrupoles = level.quadrupoles.map((q) => ({
+        ...q,
+        phase: 1,
+    }));
+    gameState.anodes = [];
+    gameState.ions = [];
+    gameState.particles = [];
+    gameState.floatingTexts = [];
+
+    return level;
+}
+
+function spawnParticles(x, y, color = '#fbbf24', count = 14) {
+    for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+        const speed = 50 + Math.random() * 130;
+        gameState.particles.push({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius: 2 + Math.random() * 3,
+            color,
+            life: 0.45 + Math.random() * 0.3,
+            maxLife: 0.75,
+        });
+    }
+}
+
+function addFloatingText(x, y, text, color = '#ffffff') {
+    gameState.floatingTexts.push({
+        x,
+        y,
+        vy: -36,
+        text,
+        color,
+        life: 1.0,
+        maxLife: 1.0,
+    });
+}
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
@@ -265,9 +334,51 @@ function render() {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
 
+    const dt = 1 / 60;
+
+    // Update & draw particles
+    for (let i = gameState.particles.length - 1; i >= 0; i--) {
+        const p = gameState.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+        p.life -= dt;
+        if (p.life <= 0) {
+            gameState.particles.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // Update & draw floating texts
+    for (let i = gameState.floatingTexts.length - 1; i >= 0; i--) {
+        const ft = gameState.floatingTexts[i];
+        ft.y += ft.vy * dt;
+        ft.life -= dt;
+        if (ft.life <= 0) {
+            gameState.floatingTexts.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+        ctx.font = 'bold 16px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.restore();
+    }
+
     requestAnimationFrame(render);
 }
 
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
+loadLevel(0);
 requestAnimationFrame(render);
