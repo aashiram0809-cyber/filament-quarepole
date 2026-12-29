@@ -135,6 +135,12 @@ const LEVELS = [
         ],
         anodeCount: 4,
         anodeShields: 4,
+        anodes: [
+            { x: 330, y: 215, radius: 16 },
+            { x: 520, y: 375, radius: 16 },
+            { x: 740, y: 265, radius: 16 },
+            { x: 895, y: 415, radius: 16 },
+        ],
         moves: 10,
         target: { total: 5 },
         timerSeconds: null,
@@ -154,6 +160,14 @@ const LEVELS = [
         ],
         anodeCount: 6,
         anodeShields: 0,
+        anodes: [
+            { x: 290, y: 255, radius: 16 },
+            { x: 475, y: 210, radius: 16 },
+            { x: 475, y: 450, radius: 16 },
+            { x: 700, y: 135, radius: 16 },
+            { x: 700, y: 525, radius: 16 },
+            { x: 910, y: 330, radius: 16 },
+        ],
         moves: 12,
         target: { upper: 3, lower: 3, total: 6 },
         timerSeconds: 75,
@@ -266,7 +280,7 @@ function loadLevel(idx) {
         ...q,
         phase: 1,
     }));
-    gameState.anodes = [];
+    gameState.anodes = (level.anodes || []).map((a) => ({ ...a }));
     gameState.ions = [];
     gameState.particles = [];
     gameState.floatingTexts = [];
@@ -508,9 +522,7 @@ function update(dt) {
     }
 }
 
-function drawSunsetGrassland() {
-    const w = VIRTUAL_WIDTH;
-    const h = VIRTUAL_HEIGHT;
+function drawSunsetGrassland(w = VIRTUAL_WIDTH, h = VIRTUAL_HEIGHT) {
 
     // Twilight-to-gold sky gradient
     const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.72);
@@ -1079,6 +1091,9 @@ function render(timestamp = 0) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Full-screen sunset grassland background
+    ctx.scale(viewport.dpr, viewport.dpr);
+    drawSunsetGrassland(viewport.width, viewport.height);
     ctx.restore();
 
     // Screen-shake support
@@ -1091,9 +1106,6 @@ function render(timestamp = 0) {
     } else {
         gameState.shake = 0;
     }
-
-    // Virtual 1100x660 playfield
-    drawSunsetGrassland();
 
     if (currentLevel().layout === 'split-line') {
         drawVacuumTube(getLevelPathPoints('main'));
@@ -1160,7 +1172,110 @@ function render(timestamp = 0) {
     requestAnimationFrame(render);
 }
 
+function toVirtualCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (clientX - rect.left - viewport.offsetX) / viewport.scale;
+    const y = (clientY - rect.top - viewport.offsetY) / viewport.scale;
+    return { x, y };
+}
+
+function pointInRect(x, y, r) {
+    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+let selectedQuadIndex = 0;
+
+function updateSelectedQuad(idx) {
+    const quads = gameState.quadrupoles;
+    if (!quads.length) return;
+    selectedQuadIndex = ((idx % quads.length) + quads.length) % quads.length;
+    quads.forEach((q, i) => {
+        q.selected = i === selectedQuadIndex;
+    });
+}
+
+canvas.addEventListener('mousemove', (e) => {
+    const { x, y } = toVirtualCoords(e.clientX, e.clientY);
+    for (const q of gameState.quadrupoles) {
+        q.hovered = Math.hypot(x - q.x, y - q.y) < 34;
+    }
+});
+
+canvas.addEventListener('click', (e) => {
+    const { x, y } = toVirtualCoords(e.clientX, e.clientY);
+
+    if (gameState.status !== 'playing') {
+        if (pointInRect(x, y, overlayButtons.primary)) {
+            const nextIdx =
+                gameState.status === 'won' && gameState.levelIndex < LEVELS.length - 1
+                    ? gameState.levelIndex + 1
+                    : gameState.levelIndex;
+            loadLevel(nextIdx);
+            updateSelectedQuad(0);
+        }
+        return;
+    }
+
+    if (pointInRect(x, y, hudButtons.restart)) {
+        loadLevel(gameState.levelIndex);
+        updateSelectedQuad(0);
+        return;
+    }
+    if (pointInRect(x, y, hudButtons.mute)) {
+        audio.toggleMute();
+        return;
+    }
+
+    for (let i = 0; i < gameState.quadrupoles.length; i++) {
+        const q = gameState.quadrupoles[i];
+        if (Math.hypot(x - q.x, y - q.y) < 34) {
+            updateSelectedQuad(i);
+            toggleQuadrupole(i);
+            return;
+        }
+    }
+});
+
+window.addEventListener('keydown', (e) => {
+    if (e.key >= '1' && e.key <= '6') {
+        const idx = Number(e.key) - 1;
+        if (idx < gameState.quadrupoles.length) {
+            updateSelectedQuad(idx);
+            toggleQuadrupole(idx);
+        }
+        return;
+    }
+
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        updateSelectedQuad(selectedQuadIndex - 1);
+        return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        updateSelectedQuad(selectedQuadIndex + 1);
+        return;
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        if (gameState.status !== 'playing') {
+            const nextIdx =
+                gameState.status === 'won' && gameState.levelIndex < LEVELS.length - 1
+                    ? gameState.levelIndex + 1
+                    : gameState.levelIndex;
+            loadLevel(nextIdx);
+            updateSelectedQuad(0);
+        } else {
+            toggleQuadrupole(selectedQuadIndex);
+        }
+        return;
+    }
+    if (e.key === 'r' || e.key === 'R') {
+        loadLevel(gameState.levelIndex);
+        updateSelectedQuad(0);
+    }
+});
+
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 loadLevel(0);
+updateSelectedQuad(0);
 requestAnimationFrame(render);
