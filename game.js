@@ -160,6 +160,73 @@ const LEVELS = [
     },
 ];
 
+function buildPathMetrics(points) {
+    const segments = [];
+    let totalLength = 0;
+
+    for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i];
+        const b = points[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.hypot(dx, dy);
+        if (length === 0) continue;
+
+        const tx = dx / length;
+        const ty = dy / length;
+        const nx = -ty;
+        const ny = tx;
+
+        segments.push({
+            start: a,
+            end: b,
+            length,
+            startDist: totalLength,
+            endDist: totalLength + length,
+            tx,
+            ty,
+            nx,
+            ny,
+        });
+        totalLength += length;
+    }
+
+    return { points, segments, totalLength };
+}
+
+function samplePath(metrics, distance, lateralOffset = 0) {
+    const { segments, totalLength, points } = metrics;
+    if (!segments.length) {
+        const p = points[0] || { x: 0, y: 0 };
+        return { x: p.x, y: p.y, tx: 1, ty: 0, nx: 0, ny: 1, t: 0 };
+    }
+
+    const clamped = Math.max(0, Math.min(totalLength, distance));
+    let seg = segments[segments.length - 1];
+    for (let i = 0; i < segments.length; i++) {
+        if (clamped <= segments[i].endDist) {
+            seg = segments[i];
+            break;
+        }
+    }
+
+    const localDist = clamped - seg.startDist;
+    const localT = seg.length > 0 ? localDist / seg.length : 0;
+    const baseX = seg.start.x + seg.tx * localDist;
+    const baseY = seg.start.y + seg.ty * localDist;
+
+    return {
+        x: baseX + seg.nx * lateralOffset,
+        y: baseY + seg.ny * lateralOffset,
+        tx: seg.tx,
+        ty: seg.ty,
+        nx: seg.nx,
+        ny: seg.ny,
+        t: totalLength > 0 ? clamped / totalLength : 0,
+        localT,
+    };
+}
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
